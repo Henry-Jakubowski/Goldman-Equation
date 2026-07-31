@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Goldman equation: ion dynamics simulator (v8)</title>
+<style>
+  :root{
+    --surface-0:#f7f7f5; --surface-1:#ffffff; --surface-2:#ffffff;
+    --text-primary:#0b0b0b; --text-secondary:#52514e; --text-muted:#898781;
+    --border:#e1e0d9; --radius:8px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --surface-0:#141413; --surface-1:#1e1e1c; --surface-2:#232320;
+      --text-primary:#ffffff; --text-secondary:#c3c2b7; --text-muted:#898781;
+      --border:#3a3a37;
+    }
+  }
+  *{box-sizing:border-box}
+  body{
+    background:var(--surface-0); color:var(--text-primary);
+    font-family:-apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    margin:0; padding:2rem 1.5rem 4rem;
+  }
+  .wrap{max-width:760px; margin:0 auto;}
+  h1{font-size:22px; font-weight:500; margin:0 0 1.5rem;}
+  .ctrl-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(200px,1fr)); gap:16px 22px; margin-bottom:1.5rem;}
+  .ctrl label{display:block; font-size:13px; color:var(--text-secondary); margin-bottom:4px;}
+  .ctrl-row{display:flex; align-items:center; gap:8px;}
+  .ctrl-row input[type=range]{flex:1;}
+  .ctrl-row span{font-size:13px; font-weight:500; min-width:66px; text-align:right;}
+  .metric-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(150px,1fr)); gap:12px; margin-bottom:1.5rem;}
+  .metric{background:var(--surface-1); border:0.5px solid var(--border); border-radius:var(--radius); padding:1rem;}
+  .metric .mlabel{font-size:13px; color:var(--text-secondary); margin-bottom:4px;}
+  .metric .mvalue{font-size:22px; font-weight:500;}
+  .legend-row{display:flex; gap:16px; font-size:12px; color:var(--text-secondary); margin-bottom:6px; flex-wrap:wrap;}
+  .legend-row span{display:flex; align-items:center; gap:4px;}
+  .swatch{width:10px; height:10px; border-radius:2px; display:inline-block;}
+  .swatch-line{width:14px; height:0; display:inline-block; border-top:2px dashed;}
+  .chart-box{position:relative; width:100%; height:280px; margin-bottom:1.75rem;
+             background:var(--surface-1); border:0.5px solid var(--border); border-radius:12px; padding:12px;}
+  canvas{display:block; width:100%; height:100%;}
+  button{background:transparent; border:0.5px solid var(--text-secondary); color:var(--text-primary);
+         border-radius:var(--radius); padding:8px 14px; font-size:14px; cursor:pointer;}
+  button:hover{background:var(--surface-1);}
+  button:active{transform:scale(0.98);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Goldman equation: ion dynamics simulator (v8)</h1>
+
+  <div class="ctrl-grid">
+    <div class="ctrl">
+      <label for="zSlider">Charge Z of ion A</label>
+      <div class="ctrl-row"><input type="range" id="zSlider" min="-1" max="1" step="1" value="-1"><span id="zOut">-1</span></div>
+    </div>
+    <div class="ctrl">
+      <label for="coutSlider">Initial outside conc. (mM)</label>
+      <div class="ctrl-row"><input type="range" id="coutSlider" min="0" max="10" step="0.1" value="0"><span id="coutOut">0.0</span></div>
+    </div>
+    <div class="ctrl">
+      <label for="cinSlider">Initial inside conc. (mM)</label>
+      <div class="ctrl-row"><input type="range" id="cinSlider" min="0" max="10" step="0.1" value="1"><span id="cinOut">1.0</span></div>
+    </div>
+    <div class="ctrl">
+      <label for="rSlider">Volume ratio (outside/inside)</label>
+      <div class="ctrl-row"><input type="range" id="rSlider" min="-1" max="2" step="0.05" value="1"><span id="rOut">10.0</span></div>
+    </div>
+    <div class="ctrl">
+      <label for="cmSlider">Membrane capacitance (rel.)</label>
+      <div class="ctrl-row"><input type="range" id="cmSlider" min="0" max="4" step="0.05" value="1"><span id="cmOut">10.0</span></div>
+    </div>
+    <div class="ctrl">
+      <label for="vm0Slider">Initial voltage (mV)</label>
+      <div class="ctrl-row"><input type="range" id="vm0Slider" min="-100" max="100" step="1" value="0"><span id="vm0Out">0</span></div>
+    </div>
+  </div>
+
+  <div class="metric-grid">
+    <div class="metric"><div class="mlabel">Simulated time</div><div class="mvalue" id="mDuration">-</div></div>
+    <div class="metric"><div class="mlabel">Vm at 0.1 s</div><div class="mvalue" id="mVeq">-</div></div>
+    <div class="metric"><div class="mlabel">Final inside conc.</div><div class="mvalue" id="mCinF">-</div></div>
+    <div class="metric"><div class="mlabel">Final outside conc.</div><div class="mvalue" id="mCoutF">-</div></div>
+  </div>
+
+  <div class="legend-row">
+    <span><span class="swatch" id="swIn"></span>Inside [A] (left axis)</span>
+    <span><span class="swatch" id="swOut"></span>Outside [A] (left axis)</span>
+    <span><span class="swatch-line" id="swV"></span>Voltage (right axis)</span>
+  </div>
+  <div class="chart-box">
+    <canvas id="mainChart" role="img" aria-label="Combined chart of intracellular and extracellular ion A concentration in millimolar on the left axis, which never goes below zero, and transmembrane voltage in millivolts on the right axis with negative values at the bottom and positive at the top, versus time in seconds capped at 0.1 seconds">Concentration and voltage curves over time, sharing one time axis.</canvas>
+  </div>
+
+  <button id="resetBtn">Reset to defaults</button>
+</div>
+
+<script>
+const F = 96485.33212, R = 8.314462618;
+const MAX_DURATION = 0.1;
+const FIXED_P = 100;
+const FIXED_T = 310.15; // 37 degrees C
+const isDark = matchMedia('(prefers-color-scheme: dark)').matches;
+const colIn = isDark ? '#3987e5' : '#2a78d6';
+const colOut = isDark ? '#d95926' : '#eb6834';
+const colV = isDark ? '#199e70' : '#1baf7a';
+const gridColor = isDark ? '#2c2c2a' : '#e1e0d9';
+const axisColor = isDark ? '#3a3a37' : '#c3c2b7';
+const zeroColor = isDark ? '#c3c2b7' : '#52514e';
+const textColor = isDark ? '#c3c2b7' : '#52514e';
+document.getElementById('swIn').style.background = colIn;
+document.getElementById('swOut').style.background = colOut;
+document.getElementById('swV').style.borderTopColor = colV;
+
+const els = {
+  z: document.getElementById('zSlider'), zOut: document.getElementById('zOut'),
+  cout: document.getElementById('coutSlider'), coutOut: document.getElementById('coutOut'),
+  cin: document.getElementById('cinSlider'), cinOut: document.getElementById('cinOut'),
+  r: document.getElementById('rSlider'), rOut: document.getElementById('rOut'),
+  cm: document.getElementById('cmSlider'), cmOut: document.getElementById('cmOut'),
+  vm0: document.getElementById('vm0Slider'), vm0Out: document.getElementById('vm0Out')
+};
+
+// state = [Cin (mM), Cout (mM), Vm (volts)]
+function deriv(state, p){
+  const Cin = state[0], Cout = state[1], Vm = state[2];
+  const RT = R * p.T;
+  const x = p.Z * F * Vm / RT;
+  const ratio = Math.abs(x) < 1e-8 ? 1 : x / Math.expm1(x);
+  // Cout*(1-(Cin/Cout)*e^x) simplifies to (Cout - Cin*e^x); written this way
+  // so J stays well-defined even when Cin or Cout is exactly 0.
+  const J = p.P * (Cout - Cin * Math.exp(x)) * ratio;
+  const dCin = J;
+  const dCout = -J / p.r;
+  const dVm = (p.Z * J) / p.Cm;
+  return [dCin, dCout, dVm];
+}
+
+function rk4Step(state, p, dt){
+  const k1 = deriv(state, p);
+  const s2 = state.map((v,i) => v + dt/2*k1[i]);
+  const k2 = deriv(s2, p);
+  const s3 = state.map((v,i) => v + dt/2*k2[i]);
+  const k3 = deriv(s3, p);
+  const s4 = state.map((v,i) => v + dt*k3[i]);
+  const k4 = deriv(s4, p);
+  return state.map((v,i) => v + dt/6*(k1[i]+2*k2[i]+2*k3[i]+k4[i]));
+}
+
+// Estimate local reaction rates (1/s) by finite differences so the integrator
+// can pick a numerically stable step size, however stiff or gentle the
+// chosen parameters make the system.
+function estimateRates(state0, p){
+  const d0 = deriv(state0, p);
+  const epsV = 1e-7, epsC = 1e-5;
+  const rV = Math.abs((deriv([state0[0], state0[1], state0[2]+epsV], p)[2] - d0[2]) / epsV);
+  const rCin = Math.abs((deriv([state0[0]+epsC, state0[1], state0[2]], p)[0] - d0[0]) / epsC);
+  const rCout = Math.abs((deriv([state0[0], state0[1]+epsC, state0[2]], p)[1] - d0[1]) / epsC);
+  return [rV, rCin, rCout];
+}
+
+// A concentration can never physically be negative, so this floors the axis
+// minimum at exactly 0 and only adds headroom above the data maximum.
+function nonNegativeRange(vals){
+  let hi = Math.max.apply(null, vals);
+  if (hi <= 0) hi = 1;
+  const pad = hi * 0.1;
+  return { min: 0, max: hi + pad };
+}
+
+// Voltage can legitimately be positive or negative, so this keeps 0 inside
+// the range (drawn as a bold reference line) with symmetric padding.
+function zeroInclusiveRange(vals){
+  let lo = Math.min.apply(null, vals);
+  let hi = Math.max.apply(null, vals);
+  if (lo > 0) lo = 0;
+  if (hi < 0) hi = 0;
+  if (lo === hi){ lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.1;
+  return { min: lo - pad, max: hi + pad };
+}
+
+function simulate(p){
+  const state0 = [p.Cin0, p.Cout0, p.Vm0];
+  const rates = estimateRates(state0, p);
+  const maxRate = Math.max.apply(null, rates.concat([1e-9]));
+
+  const stepsBudget = 20000;
+  let dt = 0.02 / maxRate;
+  const duration = Math.min(MAX_DURATION, stepsBudget * dt);
+  let steps = Math.min(Math.max(Math.round(duration / dt), 100), stepsBudget);
+  dt = duration / steps;
+
+  let t, Cin, Cout, Vm;
+  for (let retry = 0; retry < 6; retry++){
+    t = [0]; Cin = [p.Cin0]; Cout = [p.Cout0]; Vm = [p.Vm0];
+    let state = state0.slice();
+    let blew = false;
+    for (let i = 0; i < steps; i++){
+      state = rk4Step(state, p, dt);
+      if (!isFinite(state[0]) || !isFinite(state[1]) || !isFinite(state[2])){ blew = true; break; }
+      t.push((i+1)*dt); Cin.push(state[0]); Cout.push(state[1]); Vm.push(state[2]);
+    }
+    if (!blew) break;
+    steps = Math.min(steps * 4, stepsBudget * 8);
+    dt = duration / steps;
+  }
+  return { t: t, Cin: Cin, Cout: Cout, Vm: Vm, duration: duration };
+}
+
+function niceNum(v){
+  if (Math.abs(v) >= 100) return v.toFixed(0);
+  if (Math.abs(v) >= 10) return v.toFixed(1);
+  return v.toFixed(2);
+}
+
+function renderDualChart(canvas, xValues, concSeries, vmSeries, xLabel, leftLabel, rightLabel){
+  const box = canvas.parentElement;
+  const cssWidth = box.clientWidth - 24;
+  const cssHeight = box.clientHeight - 24;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, cssWidth * dpr);
+  canvas.height = Math.max(1, cssHeight * dpr);
+  canvas.style.width = cssWidth + 'px';
+  canvas.style.height = cssHeight + 'px';
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssWidth, cssHeight);
+
+  const padL = 54, padR = 58, padT = 10, padB = 32;
+  const plotW = Math.max(10, cssWidth - padL - padR);
+  const plotH = Math.max(10, cssHeight - padT - padB);
+
+  // Left axis (concentration): floored at 0, never shows negative numbers.
+  let leftVals = [];
+  concSeries.forEach(function(s){ leftVals = leftVals.concat(s.data); });
+  const leftRange = nonNegativeRange(leftVals);
+  const lMin = leftRange.min, lMax = leftRange.max;
+
+  // Right axis (voltage): always includes 0; most negative value maps to
+  // the bottom of the plot, most positive value maps to the top.
+  let rightVals = [];
+  vmSeries.forEach(function(s){ rightVals = rightVals.concat(s.data); });
+  const rightRange = zeroInclusiveRange(rightVals);
+  const rMin = rightRange.min, rMax = rightRange.max;
+
+  const xMin = xValues[0], xMax = xValues[xValues.length - 1];
+  const xSpan = (xMax - xMin) || 1;
+  const lSpan = (lMax - lMin) || 1;
+  const rSpan = (rMax - rMin) || 1;
+  function xPix(x){ return padL + (x - xMin) / xSpan * plotW; }
+  function yPixL(y){ return padT + (1 - (y - lMin) / lSpan) * plotH; }
+  function yPixR(y){ return padT + (1 - (y - rMin) / rSpan) * plotH; }
+
+  ctx.font = '11px -apple-system, sans-serif';
+
+  ctx.strokeStyle = gridColor;
+  ctx.lineWidth = 1;
+  ctx.fillStyle = textColor;
+  const yTicks = 4;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i <= yTicks; i++){
+    const val = lMin + lSpan * i / yTicks;
+    const yy = yPixL(val);
+    ctx.beginPath();
+    ctx.moveTo(padL, Math.round(yy) + 0.5);
+    ctx.lineTo(padL + plotW, Math.round(yy) + 0.5);
+    ctx.stroke();
+    ctx.fillText(niceNum(val), padL - 8, yy);
+  }
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = colV;
+  for (let i = 0; i <= yTicks; i++){
+    const val = rMin + rSpan * i / yTicks;
+    const yy = yPixR(val);
+    ctx.strokeStyle = colV;
+    ctx.beginPath();
+    ctx.moveTo(padL + plotW, Math.round(yy) + 0.5);
+    ctx.lineTo(padL + plotW + 5, Math.round(yy) + 0.5);
+    ctx.stroke();
+    ctx.fillText(niceNum(val), padL + plotW + 9, yy);
+  }
+
+  // Bold zero reference line for the voltage axis (concentration axis
+  // already starts exactly at 0, so its own baseline serves the same role).
+  const yZeroR = yPixR(0);
+  ctx.strokeStyle = colV;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(padL + plotW - 6, Math.round(yZeroR) + 0.5);
+  ctx.lineTo(padL + plotW, Math.round(yZeroR) + 0.5);
+  ctx.stroke();
+  ctx.fillStyle = colV;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('0', padL + plotW + 9, yZeroR);
+
+  ctx.fillStyle = textColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const xTicks = 5;
+  for (let i = 0; i <= xTicks; i++){
+    const val = xMin + xSpan * i / xTicks;
+    const xx = xPix(val);
+    ctx.fillText(val.toFixed(3), xx, padT + plotH + 6);
+  }
+
+  ctx.strokeStyle = axisColor;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT + plotH + 0.5);
+  ctx.lineTo(padL + plotW, padT + plotH + 0.5);
+  ctx.stroke();
+
+  concSeries.forEach(function(s){
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    xValues.forEach(function(x, i){
+      const px = xPix(x), py = yPixL(s.data[i]);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  });
+
+  vmSeries.forEach(function(s){
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    xValues.forEach(function(x, i){
+      const px = xPix(x), py = yPixR(s.data[i]);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  });
+  ctx.setLineDash([]);
+
+  ctx.font = '12px -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = textColor;
+  ctx.fillText(xLabel, padL + plotW / 2, cssHeight - 2);
+
+  ctx.save();
+  ctx.translate(12, padT + plotH / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = textColor;
+  ctx.fillText(leftLabel, 0, 0);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(cssWidth - 6, padT + plotH / 2);
+  ctx.rotate(Math.PI / 2);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = colV;
+  ctx.fillText(rightLabel, 0, 0);
+  ctx.restore();
+}
+
+let lastRes = null;
+
+function readParams(){
+  const Z = parseFloat(els.z.value);
+  const Cout0 = parseFloat(els.cout.value);
+  const Cin0 = parseFloat(els.cin.value);
+  const r = Math.pow(10, parseFloat(els.r.value));
+  const Cm = Math.pow(10, parseFloat(els.cm.value));
+  const Vm0 = parseFloat(els.vm0.value) / 1000; // slider is mV, model works in volts
+  return { Z: Z, P: FIXED_P, T: FIXED_T, Cout0: Cout0, Cin0: Cin0, r: r, Cm: Cm, Vm0: Vm0 };
+}
+
+function updateOutputs(p){
+  els.zOut.textContent = p.Z.toFixed(0);
+  els.coutOut.textContent = p.Cout0.toFixed(1) + ' mM';
+  els.cinOut.textContent = p.Cin0.toFixed(1) + ' mM';
+  els.rOut.textContent = p.r.toFixed(2);
+  els.cmOut.textContent = p.Cm.toPrecision(3);
+  els.vm0Out.textContent = (p.Vm0 * 1000).toFixed(0) + ' mV';
+}
+
+function fmtTime(s){
+  if (s < 1) return (s*1000).toFixed(0) + ' ms';
+  return s.toFixed(2) + ' s';
+}
+
+function renderAll(){
+  if (!lastRes) return;
+  const res = lastRes;
+  const vmMV = res.Vm.map(function(v){ return v * 1000; });
+  renderDualChart(
+    document.getElementById('mainChart'), res.t,
+    [{ color: colIn, data: res.Cin }, { color: colOut, data: res.Cout }],
+    [{ color: colV, data: vmMV }],
+    'time (s)', 'concentration (mM)', 'voltage (mV)'
+  );
+}
+
+function update(){
+  const p = readParams();
+  updateOutputs(p);
+  const res = simulate(p);
+  lastRes = res;
+
+  const n = res.Vm.length;
+  document.getElementById('mDuration').textContent = fmtTime(res.duration);
+  document.getElementById('mVeq').textContent = (res.Vm[n-1] * 1000).toFixed(1) + ' mV';
+  document.getElementById('mCinF').textContent = res.Cin[n-1].toFixed(2) + ' mM';
+  document.getElementById('mCoutF').textContent = res.Cout[n-1].toFixed(2) + ' mM';
+
+  renderAll();
+}
+
+Object.keys(els).forEach(function(k){ const el = els[k]; if (el.tagName === 'INPUT') el.addEventListener('input', update); });
+window.addEventListener('resize', renderAll);
+
+document.getElementById('resetBtn').addEventListener('click', function(){
+  els.z.value = -1; els.cout.value = 0;
+  els.cin.value = 1; els.r.value = 1; els.cm.value = 1; els.vm0.value = 0;
+  update();
+});
+
+update();
+</script>
+</body>
+</html>
